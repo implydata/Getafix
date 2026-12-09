@@ -1,52 +1,46 @@
 # Getafix
 
-A cluster review scorecard used to evaluate the configuration and operation of Apache Druid clusters.
+Tools for understanding how Apache Druid clusters are used.
 
-Designed to be executed in a cumulative way, depending on your interest and ability to collect information.
-
-## Chargeback app
-
-[`src/chargeback`](src/chargeback) is a web app that reports Druid resource usage, quotas and cost per
-stakeholder or project, for dedicated and shared clusters. See its [README](src/chargeback/README.md).
-
-## Analysis types planned
-
-1. Run API queries against the cluster to get information about datasources, compaction etc. *
-2. Add node size info and and compare to Druid cluster guidelines for this
-3. Collect Broker logs to understand best practices for partitioning, tiering
-4. Collect metrics (Clarity / Logs / Prometheus) information to identify hotspots / trends
-
-## Data collection methods
-
-### Druid API collector
-
-**Currently collected**
-
-| API query | Description |
+| Tool | What it answers |
 | --- | --- |
-| compaction | Configuration of compaction for each applicable datasource |
-| compaction status | Current status of compaction for each applicable datasource |
-| coordinator dynamic config | Current configuration of the coordinator dynamic configuration |
-| datasources | Detailed information for all segments contained in each datasource |
-| lookups | Configuration information for all configured lookups |
-| overlord dynamic config | Current configuration of the overlord dynamic configuration |
-| retention | Current retention policies for all configured datasources |
-| segments | Number of segments, average size and average number of rows for each datasource |
-| servers | List of servers (services) which comprise the cluster |
-| supervisors | Details of configured supervisors |
-| tasks | A snapshot of recently run tasks |
-| workers | Number of workers available |
+| [Chargeback](#chargeback) | How much of each cluster does each department and project use, against what quotas, and what does it cost? |
+| [BrokerLogParser](#brokerlogparser) | Which queries run against which datasources, how they filter and group, and how long they take? |
 
-******To add******
+## Chargeback
 
-`/status/properties` from all available services to understand Druid tuning parameters
+[`src/chargeback`](src/chargeback) is a web app that connects to one or more Druid clusters, collects usage on a
+schedule, and reports it per department and project:
 
-### Log upload
+- **Dedicated and shared clusters**: a dedicated cluster belongs to one owner; on a shared cluster, datasources,
+  supervisors and services are assigned to projects.
+- **Quotas**: limits on storage, task slots and other metrics per project or department, with warnings.
+- **Cost**: split a cluster's monthly cost by usage, or charge unit rates for storage (optionally per tier), task
+  slots and task hours. Monthly reports with CSV export.
 
-### Metrics collection
+It stores its metadata in PostgreSQL or MySQL and connects to Druid with no authentication, basic auth or a bearer
+token. It runs with Docker Compose or locally.
 
-## Rule based evaluation
+![Chargeback overview](src/chargeback/docs/screenshots/overview.png)
 
-Evaluate data based on [cDMN](https://cdmn.readthedocs.io/en/latest/notation.html) - can be expressed in XLS or DMN file types
+See the [Chargeback README](src/chargeback/README.md) for setup, configuration and how usage and cost are
+calculated.
 
-file:///Users/khoondert/Documents/Data/Dev/temp/Getafix.html
+## BrokerLogParser
+
+[`src/python/processors/BrokerLogParser.py`](src/python/processors/BrokerLogParser.py) turns Druid Broker request
+logs into CSV files you can ingest back into Druid for analysis: one row per native query, plus a separate file of
+SQL queries. Each row has the query type, datasource, time range and recency, filters, grouping dimensions,
+aggregations, duration, bytes, success and error, and user.
+
+It reads plain or `.gz` logs, single files or whole directories (in parallel), and handles both the older and newer
+request log layouts. It needs only Python 3, with no extra packages.
+
+```
+./BrokerLogParser.py -i broker.log -o broker.csv     # SQL queries go to broker_sql.csv
+./BrokerLogParser.py -i logs/ -o parsed/             # one CSV per log file, in parallel
+```
+
+See the [BrokerLogParser README](src/python/processors/README.md) for all options and output columns.
+[`PivotResources`](src/python/processors/PivotResources) has a data cube and dashboard for exploring the results in
+Imply Pivot.
