@@ -4,6 +4,11 @@ A cluster review scorecard used to evaluate the configuration and operation of A
 
 Designed to be executed in a cumulative way, depending on your interest and ability to collect information.
 
+## Chargeback app
+
+[`src/chargeback`](src/chargeback) is a web app that reports Druid resource usage, quotas and cost per
+stakeholder or project, for dedicated and shared clusters. See its [README](src/chargeback/README.md).
+
 ## Analysis types planned
 
 1. Run API queries against the cluster to get information about datasources, compaction etc. *
