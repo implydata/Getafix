@@ -53,15 +53,25 @@ def chargeback_report(month: str | None = MONTH, session: Session = Depends(get_
 @router.get("/chargeback.csv")
 def chargeback_csv(month: str | None = MONTH, session: Session = Depends(get_session)):
     report = chargeback(session, _month(month))
-    metric_by_cluster = {c["id"]: c["allocation_metric"] for c in report["clusters"]}
+    by_cluster = {c["id"]: c for c in report["clusters"]}
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(["month", "cluster", "department", "project", "allocation_metric", "avg_value", "share",
-                "cost", "currency"])
+    w.writerow(["month", "cluster", "department", "project", "pricing_model", "allocation_metric",
+                "avg_value", "share", "storage_gb", "task_slots", "task_hours",
+                "storage_cost", "slot_cost", "task_cost", "cost", "currency", "storage_by_tier"])
+
+    def num(v, digits):
+        return "" if v is None else f"{v:.{digits}f}"
+
     for r in report["rows"]:
+        c = by_cluster[r["cluster_id"]]
         w.writerow([report["month"], r["cluster_name"], r["department_name"] or "", r["project_name"],
-                    metric_by_cluster[r["cluster_id"]], f'{r["avg_value"]:.4f}',
-                    f'{r["share"]:.6f}', "" if r["cost"] is None else f'{r["cost"]:.2f}', r["currency"]])
+                    c["pricing_model"], c["allocation_metric"] if c["pricing_model"] == "allocate" else "",
+                    num(r["avg_value"], 4), num(r["share"], 6), num(r["storage_gb"], 3),
+                    num(r["task_slots"], 3), num(r["task_hours"], 2), num(r["storage_cost"], 2),
+                    num(r["slot_cost"], 2), num(r["task_cost"], 2), num(r["cost"], 2), r["currency"],
+                    "; ".join(f'{t["tier"]}={t["gb"]:.3f}GB:{num(t["cost"], 2)}'
+                              for t in r["storage_by_tier"] or [])])
     buf.seek(0)
     return StreamingResponse(
         iter([buf.getvalue()]), media_type="text/csv",

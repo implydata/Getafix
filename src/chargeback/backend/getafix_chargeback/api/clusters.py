@@ -21,12 +21,15 @@ from ..vault import decrypt, encrypt
 router = APIRouter(prefix="/api/clusters", tags=["clusters"])
 
 
+DECIMALS = ("monthly_cost", "storage_rate", "slot_rate", "task_hour_rate")
+
+
 def _out(c: Cluster) -> ClusterOut:
-    return ClusterOut.model_validate(
-        {**{k: getattr(c, k) for k in ClusterOut.model_fields if k != "has_secret"},
-         "has_secret": bool(c.secret_encrypted),
-         "monthly_cost": float(c.monthly_cost) if c.monthly_cost is not None else None}
-    )
+    data = {k: getattr(c, k) for k in ClusterOut.model_fields if k != "has_secret"}
+    for k in DECIMALS:  # Numeric columns come back as Decimal
+        data[k] = float(data[k]) if data[k] is not None else None
+    data["storage_tier_rates"] = data["storage_tier_rates"] or {}
+    return ClusterOut.model_validate({**data, "has_secret": bool(c.secret_encrypted)})
 
 
 def _get(session: Session, cluster_id: int) -> Cluster:

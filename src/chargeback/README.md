@@ -15,11 +15,11 @@ datasources, supervisors and services, and reports usage against limits and cost
 
 | Overview | Chargeback |
 | --- | --- |
-| ![Overview: cluster capacity, quotas and usage by department and project](docs/screenshots/overview.png) | ![Chargeback: monthly cost per department and project](docs/screenshots/chargeback.png) |
+| ![Overview: cluster capacity, quotas and usage by department and project](docs/screenshots/overview.png) | ![Chargeback: cost per department and project, with unit-rate and per-tier storage charges](docs/screenshots/chargeback.png) |
 | **Inventory** | **Departments & projects** |
 | ![Inventory: assign datasources to projects, with labels and notes](docs/screenshots/inventory.png) | ![Departments and their projects, with quotas](docs/screenshots/departments.png) |
 | **Clusters** | **Cluster connection** |
-| ![Clusters with authentication, deployment and cost](docs/screenshots/clusters.png) | ![Editing a cluster connection](docs/screenshots/cluster-dialog.png) |
+| ![Clusters with authentication, deployment and pricing](docs/screenshots/clusters.png) | ![Editing a cluster: connection and unit-rate pricing](docs/screenshots/cluster-dialog.png) |
 
 Screenshots use generated sample data.
 
@@ -30,6 +30,7 @@ Each collection reads only system tables and read-only APIs through the Router:
 | Source | Metrics |
 | --- | --- |
 | `sys.segments` (published, not overshadowed) | storage, replicated storage, segments, rows per datasource |
+| `sys.segments` ⨝ `sys.server_segments` ⨝ `sys.servers` | bytes loaded per datasource on each Historical tier (for tiered storage pricing) |
 | `/druid/indexer/v1/supervisor?full` | reserved task slots per supervisor (`taskCount × replicas`, 0 when suspended) |
 | `sys.tasks` | running tasks, task hours completed in the last 24h per datasource |
 | `sys.servers` | servers, used and max size per service type and tier |
@@ -52,10 +53,28 @@ the `SYSTEM_TABLE` resources it queries.
 
 ## Chargeback
 
-Each cluster has an optional monthly cost and an allocation metric (replicated storage by default). For a month,
-each project's share is its average share of that metric across the month's successful collections, and its
-cost is `monthly cost × share`. A dedicated cluster with an owner is charged entirely to that owner. Export to CSV
-from the Chargeback page or `GET /api/chargeback.csv?month=YYYY-MM`. Reports and the CSV include each project's department.
+Each cluster is priced one of two ways.
+
+**Split a monthly cost** (the default). Set the cluster's monthly cost and an allocation metric (replicated
+storage by default). Each project's share is its average share of that metric across the month's successful
+collections, and its cost is `monthly cost × share`. A dedicated cluster with an owner is charged entirely to that
+owner.
+
+**Unit rates.** Charge each project for what it uses. Set any of these rates; a rate left empty is not charged:
+
+| Rate | Charged on |
+| --- | --- |
+| storage, per GB-month | average replicated storage, or one copy |
+| storage per tier, per GB-month | average bytes loaded on each Historical tier; tiers without a rate use the storage rate |
+| task slots, per slot-month | average task slots reserved by the project's streaming supervisors |
+| task hours, per hour | average task hours per day × days in the month (batch, compaction and streaming tasks) |
+
+GB means 1024³ bytes. With any tier rate set, storage is priced per tier, from the loaded bytes, instead of from
+the segment size. For the current month, amounts are a projection for the whole month.
+
+Each collection counts equally, so collecting regularly approximates a time-weighted average. Export to CSV from
+the Chargeback page or `GET /api/chargeback.csv?month=YYYY-MM`. The report and CSV list each project's department
+and, for unit rates, the storage, slot and task charges separately (and per tier).
 
 ## Running it
 

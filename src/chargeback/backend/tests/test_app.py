@@ -251,3 +251,112 @@ def test_upgrade_adds_department_column_to_existing_database(tmp_path):
     assert "department_id" in {c["name"] for c in inspect(engine).get_columns("cb_project")}
     with engine.connect() as conn:
         assert conn.execute(text("SELECT name, department_id FROM cb_project")).all() == [("legacy", None)]
+
+
+def test_unit_rate_pricing(client, druid):
+    import calendar
+
+    GB = 1024**3
+    # Rates mode needs at least one rate.
+    r = client.post("/api/clusters", json={"name": "x", "router_url": "http://r", "pricing_model": "rates"})
+    assert r.status_code == 422
+    cluster = make_cluster(client, pricing_model="rates", monthly_cost=None,
+                           storage_rate=0.5, storage_rate_metric="replicated_storage_bytes",
+                           slot_rate=40, task_hour_rate=0.25)
+    assert (cluster["storage_rate"], cluster["slot_rate"], cluster["task_hour_rate"]) == (0.5, 40, 0.25)
+    cid = cluster["id"]
+    marketing = make_project(client, "marketing")
+    client.post(f"/api/clusters/{cid}/collect")
+    client.post(f"/api/clusters/{cid}/entities/bulk",
+                json={"entity_type": "datasource", "entity_names": ["clicks"], "project_id": marketing["id"]})
+
+    month = date.today().strftime("%Y-%m")
+    report = client.get("/api/chargeback", params={"month": month}).json()
+    days = calendar.monthrange(date.today().year, date.today().month)[1]
+    assert report["projected"] is True and report["days_in_month"] == days
+    c = report["clusters"][0]
+    assert c["method"] == "rates" and c["pricing_model"] == "rates"
+
+    row = {r["project_name"]: r for r in report["rows"]}["marketing"]
+    # clicks: 6000 replicated bytes, 4 + 1 reserved slots, 2 task hours per day
+    assert row["storage_gb"] == 6000 / GB
+    assert row["storage_cost"] == round(6000 / GB * 0.5, 2)
+    assert row["task_slots"] == 5 and row["slot_cost"] == 200.0
+    assert row["task_hours"] == 2 * days and row["task_cost"] == round(2 * days * 0.25, 2)
+    assert row["cost"] == round(row["storage_cost"] + 200.0 + row["task_cost"], 2)
+    assert c["total_cost"] == round(sum(r["cost"] for r in report["rows"]), 2)
+    assert abs(sum(r["share"] for r in report["rows"]) - 1) < 1e-9
+
+    # Only the rates that are set are charged.
+    client.put(f"/api/clusters/{cid}", json={**cluster, "storage_rate": None, "task_hour_rate": None})
+    row = {r["project_name"]: r for r in client.get("/api/chargeback").json()["rows"]}["marketing"]
+    assert (row["storage_cost"], row["slot_cost"], row["task_cost"], row["cost"]) == (None, 200.0, None, 200.0)
+
+    csv = client.get("/api/chargeback.csv").text.splitlines()
+    header = csv[0].split(",")
+    assert header[:5] == ["month", "cluster", "department", "project", "pricing_model"]
+    assert {"storage_cost", "slot_cost", "task_cost", "cost"} <= set(header)
+    line = next(l.split(",") for l in csv[1:] if ",marketing," in l)
+    assert line[header.index("pricing_model")] == "rates" and line[header.index("slot_cost")] == "200.00"
+
+
+def test_upgrade_adds_pricing_columns(tmp_path):
+    from sqlalchemy import create_engine, inspect, text
+
+    from getafix_chargeback import migrations, models  # noqa: F401
+    from getafix_chargeback.db import Base
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'old.db'}")
+    Base.metadata.create_all(engine)
+    with engine.begin() as conn:  # make cb_cluster look like it did before pricing models
+        for col in ("pricing_model", "storage_rate", "storage_rate_metric", "storage_tier_rates", "slot_rate",
+                    "task_hour_rate"):
+            conn.execute(text(f"ALTER TABLE cb_cluster DROP COLUMN {col}"))
+        conn.execute(text("INSERT INTO cb_cluster (name, router_url, auth_type, verify_tls, deployment, currency, "
+                          "allocation_metric, created_at) VALUES ('old', 'http://r', 'none', 1, 'shared', 'USD', "
+                          "'storage_bytes', CURRENT_TIMESTAMP)"))
+    migrations.upgrade(engine)
+    migrations.upgrade(engine)
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT pricing_model, storage_rate_metric, slot_rate FROM cb_cluster")).one() == \
+            ("allocate", "replicated_storage_bytes", None)
+
+
+def test_storage_priced_per_tier(client, druid):
+    GB = 1024**3
+    # Tier rates alone are enough for unit-rate pricing; "warm" has no rate of its own.
+    cluster = make_cluster(client, pricing_model="rates", monthly_cost=None, storage_rate=None,
+                           storage_tier_rates={"hot": 2.0, " ": 9.0})
+    assert cluster["storage_tier_rates"] == {"hot": 2.0}  # blank tier names dropped
+    cid = cluster["id"]
+    marketing = make_project(client, "marketing")
+    client.post(f"/api/clusters/{cid}/collect")
+    client.post(f"/api/clusters/{cid}/entities/bulk",
+                json={"entity_type": "datasource", "entity_names": ["clicks"], "project_id": marketing["id"]})
+
+    inv = client.get(f"/api/clusters/{cid}/inventory").json()
+    clicks = next(e for e in inv["entities"] if e["entity_name"] == "clicks")
+    assert clicks["metrics"]["tier_bytes:hot"] == 4000 and clicks["metrics"]["tier_bytes:cold"] == 2000
+
+    row = {r["project_name"]: r for r in client.get("/api/chargeback").json()["rows"]}["marketing"]
+    tiers = {t["tier"]: t for t in row["storage_by_tier"]}
+    assert tiers["hot"]["rate"] == 2.0 and tiers["hot"]["cost"] == round(4000 / GB * 2.0, 2)
+    assert tiers["cold"]["rate"] is None and tiers["cold"]["cost"] is None  # no rate, no default
+    assert row["storage_gb"] == 6000 / GB
+    assert row["storage_cost"] == round(4000 / GB * 2.0, 2)
+
+    # A default storage rate prices the tiers without their own rate.
+    client.put(f"/api/clusters/{cid}", json={**cluster, "storage_rate": 0.5})
+    row = {r["project_name"]: r for r in client.get("/api/chargeback").json()["rows"]}["marketing"]
+    tiers = {t["tier"]: t for t in row["storage_by_tier"]}
+    assert tiers["cold"]["rate"] == 0.5
+    assert row["storage_cost"] == round(4000 / GB * 2.0 + 2000 / GB * 0.5, 2)
+    line = next(l for l in client.get("/api/chargeback.csv").text.splitlines() if ",marketing," in l)
+    assert "cold=" in line and "hot=" in line
+
+
+def test_tier_query_failure_is_partial(client, druid):
+    cluster = make_cluster(client)
+    druid.fail.add("sys.server_segments")
+    snap = client.post(f"/api/clusters/{cluster['id']}/collect").json()
+    assert snap["status"] == "partial" and "storage by tier" in snap["error"]

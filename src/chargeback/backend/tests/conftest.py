@@ -39,6 +39,13 @@ SUPERVISORS = [
      "spec": {"type": "kafka", "suspended": True,
               "spec": {"dataSchema": {"dataSource": "wikipedia"}, "ioConfig": {"taskCount": 4}}}},
 ]
+# Loaded bytes per Historical tier (all replicas).
+TIERS = [
+    {"datasource": "clicks", "tier": "hot", "loaded_bytes": 4_000},
+    {"datasource": "clicks", "tier": "cold", "loaded_bytes": 2_000},
+    {"datasource": "wikipedia", "tier": "hot", "loaded_bytes": 2_000},
+    {"datasource": "orphan", "tier": "cold", "loaded_bytes": 2_000},
+]
 TASKS = [
     {"datasource": "clicks", "running_tasks": 5, "task_ms_24h": 7_200_000},
     {"datasource": "wikipedia", "running_tasks": 0, "task_ms_24h": 3_600_000},
@@ -66,7 +73,8 @@ class FakeDruid:
             return {"version": "34.0.0"}
         if path == "/druid/v2/sql":
             q = kwargs["json"]["query"]
-            for marker, rows in (("sys.segments", SEGMENTS), ("sys.tasks", TASKS),
+            # The tier query mentions sys.segments too, so match it first.
+            for marker, rows in (("sys.server_segments", TIERS), ("sys.segments", SEGMENTS), ("sys.tasks", TASKS),
                                  ("sys.servers", SERVERS)):
                 if marker in q:
                     if marker in self.fail:

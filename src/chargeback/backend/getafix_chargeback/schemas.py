@@ -7,12 +7,14 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .metrics import ALLOCATABLE_KEYS, PROJECT_METRIC_KEYS
 
 AuthType = Literal["none", "basic", "bearer"]
 Deployment = Literal["shared", "dedicated"]
+PricingModel = Literal["allocate", "rates"]
+StorageMetric = Literal["storage_bytes", "replicated_storage_bytes"]
 EntityType = Literal["datasource", "supervisor", "service"]
 
 
@@ -42,6 +44,12 @@ class ClusterIn(ConnectionIn):
     monthly_cost: float | None = Field(default=None, ge=0)
     currency: str = Field(default="USD", max_length=8)
     allocation_metric: str = "replicated_storage_bytes"
+    pricing_model: PricingModel = "allocate"
+    storage_rate: float | None = Field(default=None, ge=0)
+    storage_rate_metric: StorageMetric = "replicated_storage_bytes"
+    storage_tier_rates: dict[str, float] = Field(default_factory=dict)
+    slot_rate: float | None = Field(default=None, ge=0)
+    task_hour_rate: float | None = Field(default=None, ge=0)
 
     @field_validator("allocation_metric")
     @classmethod
@@ -49,6 +57,21 @@ class ClusterIn(ConnectionIn):
         if v not in ALLOCATABLE_KEYS:
             raise ValueError(f"allocation_metric must be one of {ALLOCATABLE_KEYS}")
         return v
+
+    @field_validator("storage_tier_rates")
+    @classmethod
+    def _tier_rates(cls, v: dict[str, float]) -> dict[str, float]:
+        if any(rate < 0 for rate in v.values()):
+            raise ValueError("Tier rates cannot be negative")
+        return {tier.strip(): rate for tier, rate in v.items() if tier.strip()}
+
+    @model_validator(mode="after")
+    def _rates(self) -> ClusterIn:
+        if self.pricing_model == "rates" and not self.storage_tier_rates and all(
+            r is None for r in (self.storage_rate, self.slot_rate, self.task_hour_rate)
+        ):
+            raise ValueError("Unit-rate pricing needs at least one rate")
+        return self
 
 
 class ClusterOut(BaseModel):
@@ -68,6 +91,12 @@ class ClusterOut(BaseModel):
     monthly_cost: float | None
     currency: str
     allocation_metric: str
+    pricing_model: str
+    storage_rate: float | None
+    storage_rate_metric: str
+    storage_tier_rates: dict[str, float]
+    slot_rate: float | None
+    task_hour_rate: float | None
     created_at: datetime
     last_collected_at: datetime | None
     last_status: str | None

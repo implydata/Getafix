@@ -34,7 +34,28 @@ def _add_project_department(engine: Engine) -> None:
     log.info("Upgraded schema: added cb_project.department_id")
 
 
-STEPS = [_add_project_department]
+# Plain columns added to existing tables: (table, column, DDL type and default). Portable across
+# PostgreSQL, MySQL and SQLite.
+COLUMNS = [
+    ("cb_cluster", "pricing_model", "VARCHAR(16) NOT NULL DEFAULT 'allocate'"),
+    ("cb_cluster", "storage_rate", "NUMERIC(18, 6)"),
+    ("cb_cluster", "storage_rate_metric", "VARCHAR(64) NOT NULL DEFAULT 'replicated_storage_bytes'"),
+    ("cb_cluster", "storage_tier_rates", "JSON"),
+    ("cb_cluster", "slot_rate", "NUMERIC(18, 6)"),
+    ("cb_cluster", "task_hour_rate", "NUMERIC(18, 6)"),
+]
+
+
+def _add_columns(engine: Engine) -> None:
+    for table, column, ddl in COLUMNS:
+        if column in {c["name"] for c in inspect(engine).get_columns(table)}:
+            continue
+        with engine.begin() as conn:
+            conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"))
+        log.info("Upgraded schema: added %s.%s", table, column)
+
+
+STEPS = [_add_project_department, _add_columns]
 
 
 def upgrade(engine: Engine) -> None:

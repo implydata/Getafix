@@ -3,6 +3,7 @@
 
 export type AuthType = 'none' | 'basic' | 'bearer';
 export type Deployment = 'shared' | 'dedicated';
+export type PricingModel = 'allocate' | 'rates';
 export type EntityType = 'datasource' | 'supervisor' | 'service';
 export type Metrics = Record<string, number>;
 
@@ -21,6 +22,12 @@ export interface Cluster {
   monthly_cost: number | null;
   currency: string;
   allocation_metric: string;
+  pricing_model: PricingModel;
+  storage_rate: number | null;
+  storage_rate_metric: 'storage_bytes' | 'replicated_storage_bytes';
+  storage_tier_rates: Record<string, number>;
+  slot_rate: number | null;
+  task_hour_rate: number | null;
   created_at: string;
   last_collected_at: string | null;
   last_status: string | null;
@@ -123,8 +130,17 @@ export interface Inventory {
   entities: InventoryEntity[];
 }
 
+export interface TierCost {
+  tier: string;
+  gb: number;
+  rate: number | null;
+  cost: number | null;
+}
+
 export interface ChargebackReport {
   month: string;
+  projected: boolean;
+  days_in_month: number;
   clusters: {
     id: number;
     name: string;
@@ -132,8 +148,15 @@ export interface ChargebackReport {
     monthly_cost: number | null;
     currency: string;
     allocation_metric: string;
+    pricing_model: PricingModel;
+    storage_rate: number | null;
+    storage_rate_metric: string;
+    storage_tier_rates: Record<string, number>;
+    slot_rate: number | null;
+    task_hour_rate: number | null;
+    total_cost: number | null;
     snapshot_count: number;
-    method: 'owner' | 'share';
+    method: 'owner' | 'share' | 'rates';
   }[];
   rows: {
     cluster_id: number;
@@ -144,6 +167,13 @@ export interface ChargebackReport {
     department_name: string | null;
     avg_value: number;
     share: number;
+    storage_gb: number;
+    task_slots: number;
+    task_hours: number;
+    storage_cost: number | null;
+    slot_cost: number | null;
+    task_cost: number | null;
+    storage_by_tier: TierCost[] | null;
     cost: number | null;
     currency: string;
   }[];

@@ -1,6 +1,6 @@
 // Copyright 2026 Imply Data, Inc.
 // SPDX-License-Identifier: Apache-2.0
-import { CheckCircledIcon, CrossCircledIcon, LockClosedIcon, LockOpen1Icon, Pencil1Icon, PlusIcon, ReloadIcon, TrashIcon } from '@radix-ui/react-icons';
+import { CheckCircledIcon, CrossCircledIcon, LockClosedIcon, LightningBoltIcon, LockOpen1Icon, Pencil1Icon, PlusIcon, ReloadIcon, TrashIcon } from '@radix-ui/react-icons';
 import { AlertDialog, Badge, Button, Callout, Checkbox, Dialog, Flex, Grid, IconButton, SegmentedControl, Select, Table, Text, TextArea, TextField, Tooltip } from '@radix-ui/themes';
 import { type ReactNode, useState } from 'react';
 import { api, type Cluster, type ClusterInput, type Department, type Project, type TestResult } from '../api';
@@ -8,7 +8,7 @@ import { navigate } from '../App';
 import { CollectionStatus, Empty, ErrorCallout, Loading, PageHeader, Panel, useLoad } from '../components/common';
 import { useMetricCatalog } from '../components/metrics';
 import { ProjectOptions } from '../components/ProjectOptions';
-import { formatMoney } from '../format';
+import { formatMoney, formatRate } from '../format';
 
 const NONE = '__none__';
 
@@ -26,7 +26,17 @@ const EMPTY: ClusterInput = {
   monthly_cost: null,
   currency: 'USD',
   allocation_metric: 'replicated_storage_bytes',
+  pricing_model: 'allocate',
+  storage_rate: null,
+  storage_rate_metric: 'replicated_storage_bytes',
+  storage_tier_rates: {},
+  slot_rate: null,
+  task_hour_rate: null,
 };
+
+type TierRow = { tier: string; rate: string };
+
+const numberOrNull = (v: string) => (v === '' ? null : Number(v));
 
 function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
   return (
@@ -65,6 +75,7 @@ function ClusterDialog({
   const [testing, setTesting] = useState(false);
   const [test, setTest] = useState<TestResult | null>(null);
   const [lastOpen, setLastOpen] = useState(false);
+  const [tierRows, setTierRows] = useState<TierRow[]>([]);
 
   // Reset the form each time the dialog opens.
   if (open !== lastOpen) {
@@ -73,6 +84,17 @@ function ClusterDialog({
       setForm(cluster ? { ...cluster, secret: null } : EMPTY);
       setError(null);
       setTest(null);
+      const saved = Object.entries(cluster?.storage_tier_rates ?? {}).map(([tier, rate]) => ({ tier, rate: String(rate) }));
+      setTierRows(saved);
+      if (cluster) {
+        // Offer a rate row for every Historical tier seen in the latest collection.
+        api.inventory(cluster.id).then((inv) => {
+          const seen = inv.entities
+            .filter((e) => e.entity_type === 'service' && e.entity_name.startsWith('historical/'))
+            .map((e) => e.entity_name.slice('historical/'.length));
+          setTierRows((rows) => [...rows, ...seen.filter((t) => !rows.some((r) => r.tier === t)).map((tier) => ({ tier, rate: '' }))]);
+        }).catch(() => undefined);
+      }
     }
   }
 
@@ -96,7 +118,11 @@ function ClusterDialog({
     setSaving(true);
     setError(null);
     try {
-      const body = { ...form, secret: form.secret || null };
+      const storage_tier_rates: Record<string, number> = {};
+      for (const r of tierRows) {
+        if (r.tier.trim() && r.rate !== '') storage_tier_rates[r.tier.trim()] = Number(r.rate);
+      }
+      const body = { ...form, secret: form.secret || null, storage_tier_rates };
       if (cluster) await api.updateCluster(cluster.id, body);
       else await api.createCluster(body);
       onSaved();
@@ -183,24 +209,83 @@ function ClusterDialog({
               </Select.Root>
             </Field>
           )}
-          <Grid columns="3" gap="3">
-            <Field label="Monthly cost">
-              <TextField.Root type="number" min="0" value={form.monthly_cost ?? ''} onChange={(e) => set('monthly_cost', e.target.value === '' ? null : Number(e.target.value))} placeholder="Optional" />
-            </Field>
-            <Field label="Currency">
-              <TextField.Root value={form.currency} onChange={(e) => set('currency', e.target.value.toUpperCase())} maxLength={8} />
-            </Field>
-            <Field label="Split cost by">
-              <Select.Root value={form.allocation_metric} onValueChange={(v) => set('allocation_metric', v)}>
-                <Select.Trigger />
-                <Select.Content>
-                  {defs?.project.filter((m) => m.allocatable).map((m) => (
-                    <Select.Item key={m.key} value={m.key}>{m.label}</Select.Item>
+          <Field label="Pricing">
+            <SegmentedControl.Root value={form.pricing_model} onValueChange={(v) => set('pricing_model', v as ClusterInput['pricing_model'])}>
+              <SegmentedControl.Item value="allocate">Split a monthly cost</SegmentedControl.Item>
+              <SegmentedControl.Item value="rates">Unit rates</SegmentedControl.Item>
+            </SegmentedControl.Root>
+          </Field>
+          {form.pricing_model === 'allocate' ? (
+            <Grid columns="3" gap="3">
+              <Field label="Monthly cost">
+                <TextField.Root type="number" min="0" value={form.monthly_cost ?? ''} onChange={(e) => set('monthly_cost', numberOrNull(e.target.value))} placeholder="Optional" />
+              </Field>
+              <Field label="Currency">
+                <TextField.Root value={form.currency} onChange={(e) => set('currency', e.target.value.toUpperCase())} maxLength={8} />
+              </Field>
+              <Field label="Split cost by">
+                <Select.Root value={form.allocation_metric} onValueChange={(v) => set('allocation_metric', v)}>
+                  <Select.Trigger />
+                  <Select.Content>
+                    {defs?.project.filter((m) => m.allocatable).map((m) => (
+                      <Select.Item key={m.key} value={m.key}>{m.label}</Select.Item>
+                    ))}
+                  </Select.Content>
+                </Select.Root>
+              </Field>
+            </Grid>
+          ) : (
+            <Flex direction="column" gap="3">
+              <Text size="1" color="gray">
+                Each project pays for its average usage over the month. Leave a rate empty to not charge for it. GB = 1024³ bytes.
+              </Text>
+              <Grid columns="3" gap="3">
+                <Field label={`Storage, ${form.currency} per GB-month`}>
+                  <TextField.Root type="number" min="0" step="any" value={form.storage_rate ?? ''} onChange={(e) => set('storage_rate', numberOrNull(e.target.value))} placeholder="e.g. 0.10" />
+                </Field>
+                <Field label="Charge storage on">
+                  <Select.Root value={form.storage_rate_metric} onValueChange={(v) => set('storage_rate_metric', v as ClusterInput['storage_rate_metric'])}>
+                    <Select.Trigger />
+                    <Select.Content>
+                      <Select.Item value="replicated_storage_bytes">Replicated storage</Select.Item>
+                      <Select.Item value="storage_bytes">One copy</Select.Item>
+                    </Select.Content>
+                  </Select.Root>
+                </Field>
+                <Field label="Currency">
+                  <TextField.Root value={form.currency} onChange={(e) => set('currency', e.target.value.toUpperCase())} maxLength={8} />
+                </Field>
+              </Grid>
+              <Field
+                label="Storage rate per tier (optional)"
+                hint="With any tier rate set, storage is charged on the bytes loaded on each Historical tier. Tiers left empty use the storage rate above."
+              >
+                <Flex direction="column" gap="2">
+                  {tierRows.map((r, i) => (
+                    <Flex key={i} gap="2" align="center">
+                      <TextField.Root size="1" value={r.tier} placeholder="tier name" style={{ width: 200 }}
+                        onChange={(e) => setTierRows((rows) => rows.map((x, j) => (j === i ? { ...x, tier: e.target.value } : x)))} />
+                      <TextField.Root size="1" type="number" min="0" step="any" value={r.rate} placeholder={form.storage_rate != null ? `${form.storage_rate} (default)` : 'not charged'} style={{ width: 160 }}
+                        onChange={(e) => setTierRows((rows) => rows.map((x, j) => (j === i ? { ...x, rate: e.target.value } : x)))} />
+                      <Text size="1" color="gray">{form.currency} per GB-month</Text>
+                      <IconButton size="1" variant="ghost" color="red" aria-label="Remove tier" onClick={() => setTierRows((rows) => rows.filter((_, j) => j !== i))}><TrashIcon /></IconButton>
+                    </Flex>
                   ))}
-                </Select.Content>
-              </Select.Root>
-            </Field>
-          </Grid>
+                  <div>
+                    <Button size="1" variant="soft" onClick={() => setTierRows((rows) => [...rows, { tier: '', rate: '' }])}><PlusIcon /> Add tier</Button>
+                  </div>
+                </Flex>
+              </Field>
+              <Grid columns="2" gap="3">
+                <Field label={`Task slots, ${form.currency} per slot-month`} hint="Reserved by streaming supervisors.">
+                  <TextField.Root type="number" min="0" step="any" value={form.slot_rate ?? ''} onChange={(e) => set('slot_rate', numberOrNull(e.target.value))} placeholder="e.g. 40" />
+                </Field>
+                <Field label={`Task hours, ${form.currency} per hour`} hint="Completed tasks: batch, compaction, streaming.">
+                  <TextField.Root type="number" min="0" step="any" value={form.task_hour_rate ?? ''} onChange={(e) => set('task_hour_rate', numberOrNull(e.target.value))} placeholder="e.g. 0.05" />
+                </Field>
+              </Grid>
+            </Flex>
+          )}
           <Field label="Description">
             <TextArea value={form.description ?? ''} onChange={(e) => set('description', e.target.value || null)} rows={2} />
           </Field>
@@ -276,7 +361,7 @@ export function ClustersPage() {
                   <Table.ColumnHeaderCell>Router</Table.ColumnHeaderCell>
                   <Table.ColumnHeaderCell>Auth</Table.ColumnHeaderCell>
                   <Table.ColumnHeaderCell>Deployment</Table.ColumnHeaderCell>
-                  <Table.ColumnHeaderCell className="num">Monthly cost</Table.ColumnHeaderCell>
+                  <Table.ColumnHeaderCell>Pricing</Table.ColumnHeaderCell>
                   <Table.ColumnHeaderCell>Last collection</Table.ColumnHeaderCell>
                   <Table.ColumnHeaderCell />
                 </Table.Row>
@@ -299,7 +384,24 @@ export function ClustersPage() {
                         {c.deployment === 'dedicated' ? `Dedicated · ${projectName(c.owner_project_id)}` : 'Shared'}
                       </Badge>
                     </Table.Cell>
-                    <Table.Cell className="num">{formatMoney(c.monthly_cost, c.currency)}</Table.Cell>
+                    <Table.Cell>
+                      {c.pricing_model === 'rates' ? (
+                        <Tooltip content={
+                          <span>
+                            {[
+                              c.storage_rate != null && `Storage ${formatRate(c.storage_rate, c.currency, 'GB-month')}`,
+                              ...Object.entries(c.storage_tier_rates).map(([t, r]) => `Tier ${t} ${formatRate(r, c.currency, 'GB-month')}`),
+                              c.slot_rate != null && `Task slots ${formatRate(c.slot_rate, c.currency, 'slot-month')}`,
+                              c.task_hour_rate != null && `Task hours ${formatRate(c.task_hour_rate, c.currency, 'task-hour')}`,
+                            ].filter(Boolean).map((line) => <span key={String(line)} style={{ display: 'block' }}>{line}</span>)}
+                          </span>
+                        }>
+                          <Text size="2" style={{ whiteSpace: 'nowrap', borderBottom: '1px dotted var(--gray-9)', cursor: 'help' }}>Unit rates</Text>
+                        </Tooltip>
+                      ) : (
+                        <Text size="2" style={{ whiteSpace: 'nowrap' }}>{c.monthly_cost != null ? `${formatMoney(c.monthly_cost, c.currency)} / month` : '–'}</Text>
+                      )}
+                    </Table.Cell>
                     <Table.Cell>
                       <Flex direction="column" gap="1" align="start">
                         <CollectionStatus status={c.last_status} at={c.last_collected_at} error={c.last_error} />
@@ -309,11 +411,13 @@ export function ClustersPage() {
                       </Flex>
                     </Table.Cell>
                     <Table.Cell>
-                      <Flex gap="2" justify="end">
-                        <Button size="1" variant="soft" loading={busy[c.id] === 'test'} onClick={() => act(c.id, 'test')}>Test</Button>
-                        <Button size="1" variant="soft" loading={busy[c.id] === 'collect'} onClick={() => act(c.id, 'collect')}>
-                          <ReloadIcon /> Collect
-                        </Button>
+                      <Flex gap="3" justify="end" align="center">
+                        <Tooltip content="Test connection">
+                          <IconButton size="1" variant="soft" loading={busy[c.id] === 'test'} onClick={() => act(c.id, 'test')} aria-label="Test connection"><LightningBoltIcon /></IconButton>
+                        </Tooltip>
+                        <Tooltip content="Collect now">
+                          <IconButton size="1" variant="soft" loading={busy[c.id] === 'collect'} onClick={() => act(c.id, 'collect')} aria-label="Collect now"><ReloadIcon /></IconButton>
+                        </Tooltip>
                         <Tooltip content="Edit">
                           <IconButton size="1" variant="ghost" onClick={() => { setEditing(c); setOpen(true); }} aria-label="Edit"><Pencil1Icon /></IconButton>
                         </Tooltip>

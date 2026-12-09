@@ -33,6 +33,17 @@ WHERE "is_published" = 1 AND "is_overshadowed" = 0
 GROUP BY "datasource"
 """
 
+# Bytes each datasource has loaded on each Historical tier (all replicas), for tiered storage pricing.
+TIER_SQL = """
+SELECT s."datasource", sv."tier", SUM(s."size") AS loaded_bytes
+FROM sys.segments AS s
+INNER JOIN sys.server_segments AS ss ON s."segment_id" = ss."segment_id"
+INNER JOIN sys.servers AS sv ON ss."server" = sv."server"
+WHERE sv."server_type" = 'historical' AND s."is_published" = 1 AND s."is_overshadowed" = 0
+GROUP BY s."datasource", sv."tier"
+"""
+TIER_METRIC_PREFIX = "tier_bytes:"
+
 TASKS_SQL = """
 SELECT "datasource",
        SUM(CASE WHEN "status" = 'RUNNING' THEN 1 ELSE 0 END) AS running_tasks,
@@ -107,6 +118,15 @@ def collect(client: DruidClient, now: datetime | None = None) -> Collected:
         datasources.add(ds)
         for metric in ("segment_count", "storage_bytes", "replicated_storage_bytes", "row_count"):
             out.add("datasource", ds, metric, row.get(metric) or 0)
+
+    # Loaded bytes per tier.
+    try:
+        for row in client.sql(TIER_SQL):
+            if row.get("datasource") and row.get("tier"):
+                out.add("datasource", row["datasource"], TIER_METRIC_PREFIX + row["tier"],
+                        row.get("loaded_bytes") or 0)
+    except DruidError as e:
+        out.warnings.append(f"storage by tier: {e}")
 
     # Streaming ingestion reservations.
     slots_by_ds: dict[str, int] = defaultdict(int)

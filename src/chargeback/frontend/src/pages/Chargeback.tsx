@@ -1,12 +1,12 @@
 // Copyright 2026 Imply Data, Inc.
 // SPDX-License-Identifier: Apache-2.0
 import { DownloadIcon, InfoCircledIcon } from '@radix-ui/react-icons';
-import { Badge, Button, Callout, Flex, Heading, Table, Text, TextField } from '@radix-ui/themes';
+import { Badge, Button, Callout, Flex, Heading, Table, Text, TextField, Tooltip } from '@radix-ui/themes';
 import { Fragment, useState } from 'react';
-import { api } from '../api';
+import { api, type ChargebackReport } from '../api';
 import { Empty, ErrorCallout, Loading, Meter, PageHeader, Panel, useLoad } from '../components/common';
 import { useMetricCatalog } from '../components/metrics';
-import { formatMoney, formatPct, formatValue } from '../format';
+import { formatGb, formatMoney, formatNumber, formatPct, formatRate, formatValue } from '../format';
 
 function thisMonth() {
   const d = new Date();
@@ -39,7 +39,7 @@ export function ChargebackPage() {
     <>
       <PageHeader
         title="Chargeback"
-        subtitle="Each cluster's monthly cost split across projects by their average share of the cluster's allocation metric."
+        subtitle="What each department and project owes per cluster: a share of the cluster's monthly cost, or usage at unit rates."
         actions={
           <>
             <TextField.Root type="month" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} />
@@ -52,10 +52,18 @@ export function ChargebackPage() {
       <ErrorCallout error={error} />
       {loading && !data ? <Loading /> : data && (
         <Flex direction="column" gap="4">
-          {data.clusters.some((c) => c.monthly_cost == null) && (
+          {data.projected && (
+            <Callout.Root color="blue" size="1">
+              <Callout.Icon><InfoCircledIcon /></Callout.Icon>
+              <Callout.Text>
+                {data.month} is in progress: amounts are projected for the full month from the usage collected so far.
+              </Callout.Text>
+            </Callout.Root>
+          )}
+          {data.clusters.some((c) => c.pricing_model === 'allocate' && c.monthly_cost == null) && (
             <Callout.Root color="gray" size="1">
               <Callout.Icon><InfoCircledIcon /></Callout.Icon>
-              <Callout.Text>Clusters without a monthly cost show usage shares only. Set a cost on the Clusters page to see amounts.</Callout.Text>
+              <Callout.Text>Clusters without a monthly cost or unit rates show usage shares only. Set pricing on the Clusters page to see amounts.</Callout.Text>
             </Callout.Root>
           )}
 
@@ -100,13 +108,22 @@ export function ChargebackPage() {
                 title={
                   <Flex align="center" gap="3">
                     <Heading size="4">{c.name}</Heading>
-                    <Text size="2" color="gray">{formatMoney(c.monthly_cost, c.currency)} / month</Text>
+                    <Text size="2" color="gray">
+                      {c.pricing_model === 'rates'
+                        ? [
+                            c.storage_rate != null && formatRate(c.storage_rate, c.currency, 'GB-month'),
+                            Object.keys(c.storage_tier_rates).length > 0 && `per tier: ${Object.entries(c.storage_tier_rates).map(([t, r]) => `${t} ${formatRate(r, c.currency, 'GB-month')}`).join(', ')}`,
+                            c.slot_rate != null && formatRate(c.slot_rate, c.currency, 'slot-month'),
+                            c.task_hour_rate != null && formatRate(c.task_hour_rate, c.currency, 'task-hour'),
+                          ].filter(Boolean).join(' · ')
+                        : `${formatMoney(c.monthly_cost, c.currency)} / month`}
+                    </Text>
                   </Flex>
                 }
                 actions={
                   <Flex gap="2" align="center">
                     <Badge variant="soft" color="gray">
-                      {c.method === 'owner' ? 'Charged to owner' : `Split by ${def?.label.toLowerCase() ?? c.allocation_metric}`}
+                      {c.method === 'rates' ? 'Unit rates' : c.method === 'owner' ? 'Charged to owner' : `Split by ${def?.label.toLowerCase() ?? c.allocation_metric}`}
                     </Badge>
                     <Text size="1" color="gray">{c.snapshot_count} {c.snapshot_count === 1 ? 'collection' : 'collections'}</Text>
                   </Flex>
@@ -114,6 +131,8 @@ export function ChargebackPage() {
               >
                 {rows.length === 0 ? (
                   <Empty>No successful collections for {c.name} in {data.month}.</Empty>
+                ) : c.pricing_model === 'rates' ? (
+                  <RatesTable cluster={c} rows={rows} />
                 ) : (
                   <Table.Root size="1">
                     <Table.Header>
@@ -149,5 +168,81 @@ export function ChargebackPage() {
         </Flex>
       )}
     </>
+  );
+}
+
+type Row = ChargebackReport['rows'][number];
+type ClusterInfo = ChargebackReport['clusters'][number];
+
+/** Itemised charges for a cluster priced at unit rates. */
+function RatesTable({ cluster: c, rows }: { cluster: ClusterInfo; rows: Row[] }) {
+  const money = (n: number | null) => (n == null ? <span className="muted">–</span> : formatMoney(n, c.currency));
+  const sum = (k: 'storage_cost' | 'slot_cost' | 'task_cost' | 'cost') =>
+    rows.some((r) => r[k] != null) ? rows.reduce((t, r) => t + (r[k] ?? 0), 0) : null;
+  const tiered = rows.some((r) => r.storage_by_tier);
+  return (
+    <div className="table-wrap">
+      <Table.Root size="1">
+        <Table.Header>
+          <Table.Row>
+            <Table.ColumnHeaderCell>Department</Table.ColumnHeaderCell>
+            <Table.ColumnHeaderCell>Project</Table.ColumnHeaderCell>
+            <Table.ColumnHeaderCell className="num">{tiered ? 'Avg loaded storage' : c.storage_rate_metric === 'storage_bytes' ? 'Avg storage' : 'Avg replicated storage'}</Table.ColumnHeaderCell>
+            <Table.ColumnHeaderCell className="num">Storage</Table.ColumnHeaderCell>
+            <Table.ColumnHeaderCell className="num">Avg task slots</Table.ColumnHeaderCell>
+            <Table.ColumnHeaderCell className="num">Slots</Table.ColumnHeaderCell>
+            <Table.ColumnHeaderCell className="num">Task hours</Table.ColumnHeaderCell>
+            <Table.ColumnHeaderCell className="num">Tasks</Table.ColumnHeaderCell>
+            <Table.ColumnHeaderCell width="16%">Share</Table.ColumnHeaderCell>
+            <Table.ColumnHeaderCell className="num">Cost</Table.ColumnHeaderCell>
+          </Table.Row>
+        </Table.Header>
+        <Table.Body>
+          {rows.map((r) => (
+            <Table.Row key={r.project_id ?? 'unassigned'}>
+              <Table.Cell className="muted">{r.department_name ?? '–'}</Table.Cell>
+              <Table.Cell className={r.project_id == null ? 'inherited' : undefined}>{r.project_name}</Table.Cell>
+              <Table.Cell className="num">{formatGb(r.storage_gb)}</Table.Cell>
+              <Table.Cell className="num">
+                {r.storage_by_tier ? (
+                  <Tooltip content={
+                    <span>
+                      {r.storage_by_tier.map((t) => (
+                        <span key={t.tier} style={{ display: 'block' }}>
+                          {t.tier}: {formatGb(t.gb)} × {t.rate != null ? formatRate(t.rate, c.currency, 'GB-month') : 'no rate'} = {t.cost != null ? formatMoney(t.cost, c.currency) : '–'}
+                        </span>
+                      ))}
+                    </span>
+                  }>
+                    <span style={{ borderBottom: '1px dotted var(--gray-9)', cursor: 'help' }}>{money(r.storage_cost)}</span>
+                  </Tooltip>
+                ) : money(r.storage_cost)}
+              </Table.Cell>
+              <Table.Cell className="num">{formatNumber(r.task_slots, 1)}</Table.Cell>
+              <Table.Cell className="num">{money(r.slot_cost)}</Table.Cell>
+              <Table.Cell className="num">{formatNumber(r.task_hours, 0)}</Table.Cell>
+              <Table.Cell className="num">{money(r.task_cost)}</Table.Cell>
+              <Table.Cell>
+                <div className="share">
+                  <Meter pct={r.share * 100} />
+                  <Text size="1" className="num" style={{ width: 44 }}>{formatPct(r.share * 100)}</Text>
+                </div>
+              </Table.Cell>
+              <Table.Cell className="num"><Text weight="medium">{money(r.cost)}</Text></Table.Cell>
+            </Table.Row>
+          ))}
+          <Table.Row style={{ background: 'var(--gray-a2)', fontWeight: 600 }}>
+            <Table.Cell colSpan={3}>Total</Table.Cell>
+            <Table.Cell className="num">{money(sum('storage_cost'))}</Table.Cell>
+            <Table.Cell />
+            <Table.Cell className="num">{money(sum('slot_cost'))}</Table.Cell>
+            <Table.Cell />
+            <Table.Cell className="num">{money(sum('task_cost'))}</Table.Cell>
+            <Table.Cell />
+            <Table.Cell className="num">{money(sum('cost'))}</Table.Cell>
+          </Table.Row>
+        </Table.Body>
+      </Table.Root>
+    </div>
   );
 }

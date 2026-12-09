@@ -97,6 +97,16 @@ class Cluster(Base):
     currency: Mapped[str] = mapped_column(String(8), default="USD")
     allocation_metric: Mapped[str] = mapped_column(String(64), default="replicated_storage_bytes")
 
+    # Pricing. allocate: split monthly_cost by allocation_metric. rates: charge usage at unit rates.
+    # Added after 0.1.0; existing databases get these from migrations.upgrade().
+    pricing_model: Mapped[str] = mapped_column(String(16), default="allocate")
+    storage_rate: Mapped[float | None] = mapped_column(Numeric(18, 6))  # per GB-month
+    storage_rate_metric: Mapped[str] = mapped_column(String(64), default="replicated_storage_bytes")
+    # Per-tier rate per GB-month of loaded storage; tiers not listed use storage_rate.
+    storage_tier_rates: Mapped[dict | None] = mapped_column(JSON, default=dict)
+    slot_rate: Mapped[float | None] = mapped_column(Numeric(18, 6))  # per reserved task-slot-month
+    task_hour_rate: Mapped[float | None] = mapped_column(Numeric(18, 6))  # per task-hour
+
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     last_collected_at: Mapped[datetime | None] = mapped_column(DateTime)
     last_status: Mapped[str | None] = mapped_column(String(16))

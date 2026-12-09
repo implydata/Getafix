@@ -53,3 +53,21 @@ export const BYTE_SCALES = [
   { label: 'TB', factor: 1024 ** 4 },
   { label: 'PB', factor: 1024 ** 5 },
 ];
+
+/** A unit price, e.g. "€0.10 / GB-month". Keeps up to 4 decimals for small per-GB rates. */
+export function formatRate(n: number | null | undefined, currency: string, unit: string): string {
+  if (n == null) return '';
+  let money: string;
+  try {
+    money = n.toLocaleString(undefined, { style: 'currency', currency, minimumFractionDigits: 2, maximumFractionDigits: 4 });
+  } catch {
+    money = `${n} ${currency}`;
+  }
+  return `${money} / ${unit}`;
+}
+
+/** Plain GB figure for chargeback tables (GB = 1024³ bytes, as elsewhere in the app). */
+export function formatGb(gb: number | null | undefined): string {
+  if (gb == null) return '–';
+  return `${gb.toLocaleString(undefined, { maximumFractionDigits: gb < 10 ? 2 : 0 })} GB`;
+}
