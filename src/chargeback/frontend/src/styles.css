@@ -1,0 +1,238 @@
+/*
+ * Copyright 2026 Imply Data, Inc.
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Imply-style shell on top of Radix Themes: dark navigation rail, grey canvas, white panels.
+ */
+
+.radix-themes {
+  --cb-canvas: #e4e9ed;
+  --cb-panel: #ffffff;
+  --cb-nav-bg: #1b2025;
+  --cb-nav-text: #c7d0d8;
+  --cb-nav-active: rgba(255, 255, 255, 0.1);
+  --cb-nav-rule: rgba(255, 255, 255, 0.12);
+  --cb-brand: #0075e1;
+
+  --cb-status-ok: #30a46c;
+  --cb-status-warning: #e2a336;
+  --cb-status-exceeded: #dc3e42;
+  --cb-track: var(--gray-a4);
+
+  /* Imply's primary blue as the accent's solid step */
+  --accent-9: var(--cb-brand);
+  --accent-10: #0067d2;
+
+  --default-font-size: 13px;
+  font-size: 13px;
+}
+
+.radix-themes.dark {
+  --cb-canvas: var(--gray-1);
+  --cb-panel: var(--gray-3);
+  --cb-nav-bg: #0f1113;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  -webkit-font-smoothing: antialiased;
+}
+
+.shell {
+  display: flex;
+  height: 100vh;
+  background: var(--cb-canvas);
+}
+
+.nav {
+  width: 176px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  padding: 16px 8px;
+  background: var(--cb-nav-bg);
+  color: var(--cb-nav-text);
+}
+
+.nav-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 8px 12px;
+  color: #fff;
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.nav-brand-mark {
+  width: 36px;
+  height: 36px;
+  flex: none;
+}
+
+.nav-brand-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+
+.nav-brand-product {
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--cb-nav-text);
+}
+
+.welcome-logo {
+  display: block;
+  width: 120px;
+  height: 120px;
+  margin: 0 auto 12px;
+}
+
+.nav-rule {
+  height: 1px;
+  background: var(--cb-nav-rule);
+  margin: 10px 4px;
+}
+
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 8px;
+  color: var(--cb-nav-text);
+  text-decoration: none;
+  font-size: 13px;
+}
+
+.nav-item:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.nav-item[aria-current='page'] {
+  color: #fff;
+  background: var(--cb-nav-active);
+}
+
+.nav-footer {
+  margin-top: auto;
+  padding: 0 12px;
+  font-size: 11px;
+  color: var(--gray-9);
+  line-height: 1.6;
+}
+
+.main {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: 16px;
+}
+
+.panel {
+  background: var(--cb-panel);
+  border-radius: 8px;
+  padding: 20px 24px;
+}
+
+.page-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.grid-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 16px;
+}
+
+/* Meter: thin track, rounded data end, status ink. */
+.meter {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--cb-track);
+  overflow: hidden;
+}
+
+.meter > span {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--cb-brand);
+}
+
+.meter[data-status='warning'] > span {
+  background: var(--cb-status-warning);
+}
+
+.meter[data-status='exceeded'] > span {
+  background: var(--cb-status-exceeded);
+}
+
+.meter[data-status='neutral'] > span {
+  background: var(--gray-9);
+}
+
+/* Share bar in tables: single hue, value printed beside it in text ink. */
+.share {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 140px;
+}
+
+.share .meter {
+  flex: 1;
+  height: 6px;
+}
+
+.table-wrap {
+  overflow-x: auto;
+}
+
+.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.muted {
+  color: var(--gray-11);
+}
+
+.inherited {
+  color: var(--gray-10);
+  font-style: italic;
+}
+
+.empty {
+  padding: 48px 0;
+  text-align: center;
+  color: var(--gray-11);
+  font-style: italic;
+}
+
+.label-pill {
+  display: inline-block;
+  padding: 0 6px;
+  margin: 1px 4px 1px 0;
+  border-radius: 4px;
+  background: var(--gray-a3);
+  color: var(--gray-11);
+  font-size: 11px;
+  line-height: 18px;
+}

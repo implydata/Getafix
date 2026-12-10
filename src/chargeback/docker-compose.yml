@@ -1,0 +1,58 @@
+# Copyright 2026 Imply Data, Inc.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Local stack. Pick the metadata store with a profile:
+#   docker compose --profile postgres up --build
+#   docker compose --profile mysql up --build
+# Set CHARGEBACK_SECRET_KEY to a long random value before using real credentials.
+
+x-app: &app
+  build: .
+  ports: ["8000:8000"]
+  restart: unless-stopped
+  # Lets the app reach a Druid running on the Docker host as http://host.docker.internal:8888
+  # (built into Docker Desktop; this line adds it on Linux).
+  extra_hosts: ["host.docker.internal:host-gateway"]
+
+services:
+  postgres:
+    profiles: [postgres]
+    image: postgres:16
+    environment: { POSTGRES_USER: chargeback, POSTGRES_PASSWORD: chargeback, POSTGRES_DB: chargeback }
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD", "pg_isready", "-U", "chargeback"], interval: 5s, retries: 20 }
+
+  app-postgres:
+    <<: *app
+    profiles: [postgres]
+    depends_on: { postgres: { condition: service_healthy } }
+    environment:
+      CHARGEBACK_DB_TYPE: postgres
+      CHARGEBACK_DB_HOST: postgres
+      CHARGEBACK_DB_PASSWORD: chargeback
+      CHARGEBACK_SECRET_KEY: ${CHARGEBACK_SECRET_KEY:-change-me}
+
+  mysql:
+    profiles: [mysql]
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: chargeback
+      MYSQL_USER: chargeback
+      MYSQL_PASSWORD: chargeback
+      MYSQL_ROOT_PASSWORD: chargeback-root
+    volumes: [mysqldata:/var/lib/mysql]
+    healthcheck: { test: ["CMD", "mysqladmin", "ping", "-h", "localhost"], interval: 5s, retries: 30 }
+
+  app-mysql:
+    <<: *app
+    profiles: [mysql]
+    depends_on: { mysql: { condition: service_healthy } }
+    environment:
+      CHARGEBACK_DB_TYPE: mysql
+      CHARGEBACK_DB_HOST: mysql
+      CHARGEBACK_DB_PASSWORD: chargeback
+      CHARGEBACK_SECRET_KEY: ${CHARGEBACK_SECRET_KEY:-change-me}
+
+volumes:
+  pgdata:
+  mysqldata:
